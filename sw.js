@@ -3,7 +3,8 @@ const cachePrefix = 'chirp-lab:' + scope.pathname + ':';
 const cacheName = cachePrefix + '__CHIRP_BUILD__';
 const files = [
   'index.html', 'style.css', 'app.mjs', 'signal.mjs',
-  'capture.mjs', 'plot.mjs', 'i18n.mjs',
+  'capture.mjs', 'plot.mjs', 'i18n.mjs', 'voices.mjs', 'icon.svg',
+  'fonts/audiowide-latin.woff2', 'fonts/jetbrains-mono-latin.woff2',
 ];
 const assetURLs = new Set(files.map(file => new URL(file, scope).href));
 const indexURL = new URL('index.html', scope);

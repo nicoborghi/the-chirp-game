@@ -1,6 +1,7 @@
 import { PRESETS, makeChirp, makeSamples, matchScore, pairKind, referenceFrames, sliderMass } from './signal.mjs';
 import { makePlot } from './plot.mjs';
 import { startCapture, startLevelCheck, stopStream } from './capture.mjs';
+import { clearClips, loadClips, saveClip } from './voices.mjs';
 import { strings } from './i18n.mjs';
 
 const $ = id => document.getElementById(id);
@@ -11,6 +12,9 @@ const nameField = $('name');
 const level = $('level');
 const record = $('record');
 const micCheck = $('mic-check');
+const listenButton = $('listen');
+const voiceButton = $('play-voice');
+const fullscreenButton = $('fullscreen');
 const referencePlot = makePlot($('reference').querySelector('canvas'));
 const voicePlot = makePlot($('voice').querySelector('canvas'));
 
@@ -23,7 +27,7 @@ function stored(key) {
 }
 
 function emptySession() {
-  return { masses: null, players: [] };
+  return { masses: null, players: [], stamp: 0 };
 }
 
 function restore() {
@@ -41,7 +45,7 @@ function restore() {
       player.name = player.name.trim().slice(0, 24);
       return true;
     }) : [];
-    return { masses: saved.masses, players };
+    return { masses: saved.masses, players, stamp: Number.isSafeInteger(saved.stamp) ? saved.stamp : 0 };
   } catch {
     return emptySession();
   }
@@ -59,6 +63,11 @@ let retryId = null;
 let audioContext;
 let playbackBuffer;
 let sourceNode = null;
+let playingKey = null;
+let voiceCursor;
+// Recordings of the current session, keyed by session stamp, player and attempt.
+const clips = new Map();
+const decoded = new Map();
 let listenPending = false;
 let playbackError = false;
 let cursorFrame = 0;
@@ -69,13 +78,18 @@ let levelPending = false;
 let requestToken = 0;
 
 const tr = key => strings[language][key];
+const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]);
+const setIcon = (button, name) => button.querySelector('use').setAttribute('href', '#i-' + name);
+const setLabel = (button, text) => { button.querySelector('span').textContent = text; };
+const clipKey = (id, attempt) => session.stamp + ':' + id + ':' + attempt;
 const rowById = id => session.players.find(player => player.id === id);
 const show = (element, visible) => { element.hidden = !visible; };
 const formatMass = mass => mass.toLocaleString(language, { maximumFractionDigits: 2 });
 const describeMasses = masses => masses.map(formatMass).join(' + ') + ' M☉';
 const capturing = () => activePhases.includes(phase);
-const busy = () => capturing() || phase === 'requestMic' || listenPending || sourceNode !== null ||
-  levelPending || Boolean(levelStop);
+const playBlocked = () => capturing() || phase === 'requestMic' || listenPending || levelPending ||
+  Boolean(levelStop);
+const busy = () => playBlocked() || sourceNode !== null;
 
 function save() {
   try {
@@ -96,6 +110,7 @@ const missions = PRESETS.map(masses => {
   const detail = document.createElement('span');
   detail.className = 'mass';
   button.append(canvas, label, detail);
+  button.insertAdjacentHTML('beforeend', '<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>');
   button.addEventListener('click', () => begin(masses));
   $('missions').append(button);
   return { masses, label, detail, draw: makePlot(canvas), frames: referenceFrames(makeChirp(masses)) };
@@ -114,11 +129,15 @@ function renderSliders() {
 function updateStatus() {
   let message = phase;
   if (playbackError) message = 'audioError';
-  if (sourceNode) message = 'listening';
+  if (sourceNode) message = playingKey === 'chirp' ? 'listening' : 'playingVoice';
   if (levelPending) message = 'requestMic';
   if (levelStop) message = 'checkingMic';
-  $('status').textContent = tr(message) +
-    (storageFailed ? ' ' + tr('storageError') : '');
+  const status = $('status');
+  status.textContent = tr(message) + (storageFailed ? ' ' + tr('storageError') : '');
+  status.dataset.tone = sourceNode ? 'play' :
+    ['calibrate', 'go', 'recording', 'checkingMic'].includes(message) ? 'live' :
+      ['noVoice', 'micError', 'audioError', 'nameNeeded'].includes(message) ? 'warn' :
+        message === 'result' ? 'done' : '';
 }
 
 function setPhase(value) {
@@ -135,26 +154,52 @@ function renderControls() {
   const buttonLabel = capturing() ? tr('finish') :
     phase === 'noVoice' || allowResultRetry ? tr('retry') : 'REC';
   record.textContent = buttonLabel;
-  record.dataset.mode = buttonLabel === 'REC' ? 'record' : 'action';
+  record.dataset.mode = capturing() ? 'stop' : buttonLabel === 'REC' ? 'record' : 'action';
   record.disabled = (busy() && !capturing()) || Boolean(displayingResult && !allowResultRetry);
-  nameField.disabled = busy() || Boolean(displayingResult);
+  nameField.disabled = playBlocked() || Boolean(displayingResult);
   show(nameField, !activeRetry);
   show($('name-label'), !activeRetry);
   $('retry-player').textContent = activeRetry?.name ?? '';
   show($('retry-player'), Boolean(activeRetry));
   $('retry-select').disabled = busy();
   $('retry-later').disabled = busy() || !$('retry-select').value;
-  $('listen').disabled = busy();
   micCheck.disabled = busy() && !levelStop;
-  micCheck.textContent = tr(levelStop ? 'stopMic' : 'checkMic');
+  setLabel(micCheck, tr(levelStop ? 'stopMic' : 'checkMic'));
   show(micCheck, !displayingResult && !capturing());
-  $('listen').textContent = tr(displayingResult || phase === 'retryReady' ? 'listenAgain' : 'listen');
+  listenButton.disabled = playBlocked() || !chirp;
+  setLabel(listenButton, tr(playingKey === 'chirp' ? 'stop' :
+    displayingResult || phase === 'retryReady' ? 'listenAgain' : 'listen'));
+  show(voiceButton, Boolean(displayingResult && clips.has(displayingResult.key)));
+  voiceButton.disabled = playBlocked();
+  setLabel(voiceButton, tr(displayingResult && playingKey === displayingResult.key ? 'stop' : 'playVoice'));
   show($('reference'), !capturing());
   show($('voice'), capturing() || Boolean(displayingResult));
   show($('score'), Boolean(displayingResult));
-  $('score').textContent = displayingResult ? displayingResult.score + '%' : '';
+  $('score').querySelector('strong').textContent = displayingResult ? displayingResult.score + '%' : '';
   show($('next'), Boolean(displayingResult) || Boolean(activeRetry && !busy()));
+  updatePlayButtons();
   updateStatus();
+}
+
+// Play buttons keep their place in the DOM, so keyboard focus survives playback changes.
+function updatePlayButtons() {
+  const blocked = playBlocked();
+  for (const [button, key] of [[listenButton, 'chirp'], [voiceButton, result?.key]]) {
+    setIcon(button, playingKey === key ? 'stop' : 'play');
+    button.toggleAttribute('data-playing', playingKey === key);
+  }
+  for (const item of $('standings').children) {
+    if (Number(item.dataset.player) === retryId) item.setAttribute('aria-current', 'true');
+    else item.removeAttribute('aria-current');
+  }
+  for (const button of $('standings').querySelectorAll('[data-clip]')) {
+    const key = button.dataset.clip;
+    button.hidden = !clips.has(key);
+    button.disabled = blocked;
+    button.setAttribute('aria-pressed', String(playingKey === key));
+    setIcon(button, playingKey === key ? 'stop' : 'play');
+  }
+  show($('recordings-note'), clips.size > 0);
 }
 
 function voiceDuration() {
@@ -166,15 +211,18 @@ function graphScale() {
   return Math.max(2, Math.ceil(Math.max(chirp.duration, voiceDuration()) * 2) / 2);
 }
 
+const referenceOptions = () => ({ cursor: cursorTime, marker: { time: chirp.peak, label: tr('merger') } });
+const voiceOptions = () => ({ cursor: voiceCursor, trace: 'voice' });
+
 function drawGraphs() {
   if (!chirp) return;
   const scale = graphScale();
-  referencePlot(targetFrames, scale, language, { cursor: cursorTime });
-  voicePlot(voiceFrames, scale, language);
+  referencePlot(targetFrames, scale, language, referenceOptions());
+  voicePlot(voiceFrames, scale, language, voiceOptions());
 }
 
 function drawMissions() {
-  for (const mission of missions) mission.draw(mission.frames, 2.15, language, { compact: true });
+  for (const mission of missions) mission.draw(mission.frames, 2.4, language, { compact: true });
 }
 
 function renderBoard() {
@@ -182,17 +230,35 @@ function renderBoard() {
   list.replaceChildren();
   const best = player => Math.max(...player.scores);
   const ordered = session.players.slice().sort((a, b) => best(b) - best(a) || a.id - b.id);
-  for (const player of ordered) {
+  ordered.forEach((player, index) => {
     const item = document.createElement('li');
-    const line = document.createElement('div');
+    item.dataset.player = player.id;
+    const rank = document.createElement('span');
+    rank.className = 'rank';
+    rank.textContent = index + 1;
     const label = document.createElement('span');
-    const value = document.createElement('strong');
+    label.className = 'who';
     label.textContent = player.name;
+    const takes = document.createElement('span');
+    takes.className = 'takes';
+    player.scores.forEach((score, attempt) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'take';
+      button.dataset.clip = clipKey(player.id, attempt);
+      button.title = fill(tr('playTake'), { name: player.name, n: attempt + 1, score });
+      button.setAttribute('aria-label', button.title);
+      button.insertAdjacentHTML('beforeend', '<svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>' +
+        (player.scores.length > 1 ? '<sup aria-hidden="true">' + (attempt + 1) + '</sup>' : ''));
+      button.addEventListener('click', () => playClip(button.dataset.clip));
+      takes.append(button);
+    });
+    const value = document.createElement('strong');
+    value.className = 'best';
     value.textContent = best(player) + '%';
-    line.append(label, value);
-    item.append(line);
+    item.append(rank, label, takes, value);
     list.append(item);
-  }
+  });
   show($('empty-board'), !ordered.length);
   const eligible = ordered.filter(player => player.scores.length === 1);
   const select = $('retry-select');
@@ -209,7 +275,7 @@ function render() {
   for (const element of document.querySelectorAll('[data-text]')) {
     element.textContent = tr(element.dataset.text);
   }
-  $('fullscreen').textContent = tr(document.fullscreenElement ? 'exitFullscreen' : 'fullscreen');
+  renderFullscreen();
   $('missions').setAttribute('aria-label', tr('events'));
   $('reference').querySelector('canvas').setAttribute('aria-label', tr('reference'));
   $('voice').querySelector('canvas').setAttribute('aria-label', tr('voice'));
@@ -230,9 +296,19 @@ function render() {
   drawMissions();
 }
 
+function renderFullscreen() {
+  const active = Boolean(document.fullscreenElement);
+  const label = tr(active ? 'exitFullscreen' : 'fullscreen');
+  fullscreenButton.setAttribute('aria-label', label);
+  fullscreenButton.title = label;
+  setIcon(fullscreenButton, active ? 'collapse' : 'expand');
+}
+
 function stopAudio() {
   cancelAnimationFrame(cursorFrame);
   cursorTime = undefined;
+  voiceCursor = undefined;
+  playingKey = null;
   if (sourceNode) {
     const node = sourceNode;
     sourceNode = null;
@@ -260,15 +336,23 @@ function resetAttempt() {
   phase = 'ready';
 }
 
+// A new session deletes the previous recordings, in memory and in the browser.
+function forgetClips() {
+  clips.clear();
+  decoded.clear();
+  clearClips().catch(() => {});
+}
+
 function begin(masses) {
   resetAttempt();
-  session = { masses: [...masses], players: [] };
+  forgetClips();
+  session = { masses: [...masses], players: [], stamp: Date.now() };
   chirp = makeChirp(masses);
   playbackBuffer = undefined;
   targetFrames = referenceFrames(chirp);
   save();
   render();
-  $('listen').focus();
+  listenButton.focus();
 }
 
 async function getAudioContext() {
@@ -323,54 +407,93 @@ async function checkMicrophone() {
   }
 }
 
-async function listen() {
-  if (busy() || !chirp) return;
+function syncPlayback() {
+  renderControls();
+  drawGraphs();
+}
+
+// One sound at a time. Pressing the button of the sound that is playing stops it.
+async function play(key, load, onFrame) {
+  if (playingKey === key) {
+    stopAudio();
+    syncPlayback();
+    return;
+  }
+  if (playBlocked()) return;
+  stopAudio();
   const token = requestToken;
   listenPending = true;
   playbackError = false;
   renderControls();
   try {
     const context = await getAudioContext();
+    const { buffer, offset = 0, length = buffer.duration - offset } = await load(context);
     if (token !== requestToken) return;
+    const node = context.createBufferSource();
+    node.buffer = buffer;
+    node.connect(context.destination);
+    const started = context.currentTime;
+    node.start(started, offset, length);
+    sourceNode = node;
+    playingKey = key;
+    node.onended = () => {
+      if (sourceNode !== node) return;
+      stopAudio();
+      syncPlayback();
+    };
+    if (onFrame) {
+      let drawn = -1;
+      const animate = () => {
+        if (sourceNode !== node) return;
+        const elapsed = context.currentTime - started;
+        if (elapsed - drawn > .033) {
+          onFrame(elapsed);
+          drawn = elapsed;
+        }
+        cursorFrame = requestAnimationFrame(animate);
+      };
+      cursorFrame = requestAnimationFrame(animate);
+    }
+  } catch {
+    if (token === requestToken) playbackError = true;
+  } finally {
+    if (token === requestToken) listenPending = false;
+    syncPlayback();
+  }
+}
+
+function listen() {
+  if (!chirp) return;
+  play('chirp', context => {
     if (!playbackBuffer) {
       const samples = makeSamples(chirp, context.sampleRate);
       playbackBuffer = context.createBuffer(1, samples.length, context.sampleRate);
       playbackBuffer.getChannelData(0).set(samples);
     }
-    const node = context.createBufferSource();
-    node.buffer = playbackBuffer;
-    node.connect(context.destination);
-    const started = context.currentTime;
-    node.start(started);
-    sourceNode = node;
-    node.onended = () => {
-      if (sourceNode !== node) return;
-      sourceNode = null;
-      node.disconnect();
-      cancelAnimationFrame(cursorFrame);
-      cursorTime = undefined;
-      renderControls();
-      drawGraphs();
-    };
-    let drawn = -1;
-    const animate = () => {
-      const elapsed = context.currentTime - started;
-      if (elapsed - drawn > .033) {
-        cursorTime = elapsed;
-        referencePlot(targetFrames, graphScale(), language, { cursor: cursorTime });
-        drawn = elapsed;
-      }
-      if (sourceNode === node) cursorFrame = requestAnimationFrame(animate);
-    };
-    cursorFrame = requestAnimationFrame(animate);
-  } catch {
-    if (token === requestToken) playbackError = true;
-  } finally {
-    if (token === requestToken) {
-      listenPending = false;
-      renderControls();
+    return { buffer: playbackBuffer };
+  }, elapsed => {
+    cursorTime = elapsed;
+    referencePlot(targetFrames, graphScale(), language, referenceOptions());
+  });
+}
+
+function playClip(key) {
+  const clip = clips.get(key);
+  if (!clip) return;
+  // The voice panel follows along when it shows the attempt being played.
+  const follow = phase === 'result' && result?.key === key;
+  play(key, async context => {
+    let buffer = decoded.get(key);
+    if (!buffer) {
+      buffer = await context.decodeAudioData(await clip.blob.arrayBuffer());
+      decoded.set(key, buffer);
     }
-  }
+    const offset = Math.min(clip.start, buffer.duration);
+    return { buffer, offset, length: Math.max(.05, Math.min(clip.end, buffer.duration) - offset) };
+  }, follow ? elapsed => {
+    voiceCursor = clip.start + elapsed - clip.zero;
+    voicePlot(voiceFrames, graphScale(), language, voiceOptions());
+  } : undefined);
 }
 
 function prepareRetry(player) {
@@ -425,7 +548,7 @@ async function attempt() {
         voiceFrames = frames;
         drawGraphs();
       },
-      finish: frames => finish(frames, name),
+      finish: (frames, clip) => finish(frames, name, clip),
     });
   } catch {
     stopStream(stream);
@@ -433,7 +556,7 @@ async function attempt() {
   }
 }
 
-function finish(frames, name) {
+function finish(frames, name, clipReady) {
   captureStop = undefined;
   level.value = 0;
   voiceFrames = frames;
@@ -451,12 +574,20 @@ function finish(frames, name) {
     session.players.push(player);
   }
   player.scores.push(score);
-  result = { player, score };
+  const key = clipKey(player.id, player.scores.length - 1);
+  result = { player, score, key };
   retryId = player.id;
   save();
   renderBoard();
   setPhase('result');
   drawGraphs();
+  const owner = session;
+  clipReady.then(clip => {
+    if (!clip || session !== owner) return;
+    clips.set(key, clip);
+    saveClip(key, clip).catch(() => {});
+    renderControls();
+  });
 }
 
 $('language').addEventListener('change', event => {
@@ -468,18 +599,16 @@ $('language').addEventListener('change', event => {
   }
   render();
 });
-$('fullscreen').hidden = !document.fullscreenEnabled;
-$('fullscreen').addEventListener('click', async () => {
+fullscreenButton.hidden = !document.fullscreenEnabled;
+fullscreenButton.addEventListener('click', async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
   } catch {
-    $('fullscreen').hidden = true;
+    fullscreenButton.hidden = true;
   }
 });
-document.addEventListener('fullscreenchange', () => {
-  $('fullscreen').textContent = tr(document.fullscreenElement ? 'exitFullscreen' : 'fullscreen');
-});
+document.addEventListener('fullscreenchange', renderFullscreen);
 const resize = new ResizeObserver(() => {
   drawGraphs();
   drawMissions();
@@ -488,7 +617,8 @@ for (const canvas of document.querySelectorAll('canvas')) resize.observe(canvas)
 
 for (const index of [1, 2]) $('mass-' + index).addEventListener('input', renderSliders);
 $('custom-start').addEventListener('click', () => begin(sliderValues()));
-$('listen').addEventListener('click', listen);
+listenButton.addEventListener('click', listen);
+voiceButton.addEventListener('click', () => result && playClip(result.key));
 micCheck.addEventListener('click', checkMicrophone);
 record.addEventListener('click', attempt);
 $('next').addEventListener('click', () => {
@@ -502,6 +632,7 @@ $('retry-later').addEventListener('click', () => prepareRetry(rowById(Number($('
 $('reset').addEventListener('click', () => {
   if (session.players.length && !window.confirm(tr('confirmReset'))) return;
   resetAttempt();
+  forgetClips();
   session = emptySession();
   chirp = undefined;
   playbackBuffer = undefined;
@@ -522,6 +653,21 @@ if (session.masses) {
   targetFrames = referenceFrames(chirp);
 }
 render();
+
+const loadingSession = session;
+loadClips().then(saved => {
+  if (session !== loadingSession) return;
+  for (const [key, clip] of saved) {
+    if (String(key).startsWith(session.stamp + ':') && clip?.blob instanceof Blob) clips.set(key, clip);
+  }
+  renderControls();
+}).catch(() => {
+  // Without IndexedDB, recordings last until the page is reloaded.
+});
+document.fonts?.load('11px "JetBrains Mono"').then(() => {
+  drawGraphs();
+  drawMissions();
+}).catch(() => {});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {
@@ -584,7 +730,7 @@ function paintBinary() {
     }
     ctx.restore();
   }
-  body(.65, -.10, .35, 173);
-  body(-.39, .13, .72, 32);
+  body(.65, -.10, .35, 200);
+  body(-.39, .13, .72, 265);
 }
 new ResizeObserver(paintBinary).observe($('binary-art'));

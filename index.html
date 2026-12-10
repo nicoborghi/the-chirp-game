@@ -3,67 +3,96 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101523">
+  <meta name="theme-color" content="#060914">
   <meta name="description" content="Ascolta e imita il chirp di un’onda gravitazionale.">
   <title>The Chirp Game</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/audiowide-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.mjs"></script>
 </head>
 <body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M15 20v-5h5M9 20v-5H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></g></symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.5 5.2 3.5 8.5s-1.1 6.2-3.5 8.5c-2.4-2.3-3.5-5.2-3.5-8.5S9.6 5.8 12 3.5Z"/></g></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
   <header class="top">
-    <a class="brand" href="./" aria-label="The Chirp Game"><span class="brand-mark" aria-hidden="true">∿</span> The Chirp Game</a>
+    <a class="brand" href="./"><img src="./icon.svg" alt="" width="32" height="32"><span>The Chirp Game</span></a>
     <div class="tools">
-      <label for="language" class="sr" data-text="language">Lingua</label>
-      <select id="language"><option value="it">Italiano</option><option value="en">English</option></select>
-      <button id="fullscreen" class="quiet" type="button" data-text="fullscreen">Schermo intero</button>
+      <label class="select-wrap">
+        <svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>
+        <span class="sr" data-text="language">Lingua</span>
+        <select id="language"><option value="it">Italiano</option><option value="en">English</option></select>
+      </label>
+      <button id="fullscreen" class="icon-button" type="button" aria-label="Schermo intero" title="Schermo intero"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
     </div>
   </header>
   <main>
     <section id="choose" aria-labelledby="heading">
       <div class="intro">
         <canvas id="binary-art" aria-hidden="true"></canvas>
+        <p class="eyebrow" data-text="eyebrow">Onde gravitazionali</p>
         <h1 id="heading" data-text="intro">Imita un chirp cosmico.</h1>
-        <p data-text="introDetail">Scegli una coppia cosmica. Ascolta il suo chirp e prova a rifarlo con la voce.</p>
+        <p class="lede" data-text="introDetail">Scegli una coppia cosmica. Ascolta il suo chirp e prova a rifarlo con la voce.</p>
       </div>
+      <h2 class="section-label" data-text="chooseEvent">Scegli un evento</h2>
       <div id="missions" class="missions" aria-label="Eventi"></div>
-      <details class="custom">
-        <summary data-text="custom">Crea il tuo chirp</summary>
-        <p class="muted" data-text="customNote">Nel gioco, da 2,5 M☉ in su l’oggetto è chiamato buco nero.</p>
-        <div class="sliders">
-          <label><span data-text="mass1">Massa del primo oggetto</span> <output id="mass-out-1" for="mass-1"></output><input id="mass-1" type="range" min="0" max="100" step="1" value="60"></label>
-          <label><span data-text="mass2">Massa del secondo oggetto</span> <output id="mass-out-2" for="mass-2"></output><input id="mass-2" type="range" min="0" max="100" step="1" value="14"></label>
-        </div>
-        <button id="custom-start" type="button" data-text="playEvent">Gioca questo evento</button>
-      </details>
-      <details class="about">
-        <summary data-text="about">Che cos’è un chirp?</summary>
-        <p data-text="science">Due oggetti molto compatti che si avvicinano producono onde gravitazionali via via più rapide. L’aumento di frequenza lascia una traccia che sale, il chirp.</p>
-      </details>
+      <div class="extras">
+        <details class="panel-details custom">
+          <summary><span data-text="custom">Crea il tuo chirp</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <p class="muted" data-text="customNote">Nel gioco, da 2,5 M☉ in su l’oggetto è chiamato buco nero.</p>
+          <div class="sliders">
+            <label><span data-text="mass1">Massa del primo oggetto</span> <output id="mass-out-1" for="mass-1"></output><input id="mass-1" type="range" min="0" max="100" step="1" value="60"></label>
+            <label><span data-text="mass2">Massa del secondo oggetto</span> <output id="mass-out-2" for="mass-2"></output><input id="mass-2" type="range" min="0" max="100" step="1" value="14"></label>
+          </div>
+          <button id="custom-start" type="button" class="btn btn-primary"><span data-text="playEvent">Gioca questo evento</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </details>
+        <details class="panel-details about">
+          <summary><span data-text="about">Che cos’è un chirp?</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <p data-text="science">Due oggetti molto compatti che si avvicinano producono onde gravitazionali via via più rapide. L’aumento di frequenza lascia una traccia che sale, il chirp.</p>
+        </details>
+      </div>
     </section>
     <section id="game" aria-labelledby="event-title" hidden>
       <div class="event-heading">
-        <div><h1 id="event-title"></h1><p id="event-masses" class="mass"></p></div>
+        <div class="event-title">
+          <p class="eyebrow" data-text="event">Evento</p>
+          <h1 id="event-title"></h1>
+          <p id="event-masses" class="mass chip"></p>
+        </div>
         <details id="session-menu" class="session-menu">
-          <summary data-text="session">Partita</summary>
-          <button id="reset" type="button" class="quiet" data-text="newSession">Nuova sessione</button>
+          <summary class="btn btn-ghost"><span data-text="session">Partita</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <div class="menu">
+            <button id="reset" type="button" class="btn btn-ghost"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span data-text="newSession">Nuova sessione</span></button>
+          </div>
         </details>
       </div>
       <div class="game-grid">
         <div class="station">
           <div class="player-bar">
-            <label id="name-label" for="name" data-text="name">Nome</label>
-            <input id="name" type="text" maxlength="24" autocomplete="off" spellcheck="false">
-            <strong id="retry-player" hidden></strong>
-            <button type="button" id="listen" data-text="listen">Ascolta il chirp</button>
+            <div class="field">
+              <label id="name-label" for="name" data-text="name">Nome</label>
+              <input id="name" type="text" maxlength="24" autocomplete="off" spellcheck="false">
+              <strong id="retry-player" hidden></strong>
+            </div>
+            <button type="button" id="listen" class="btn btn-primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Ascolta il chirp</span></button>
+            <button type="button" id="play-voice" class="btn" hidden><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Riascolta la tua voce</span></button>
           </div>
           <div id="plots" class="plots">
             <figure id="reference">
-              <figcaption data-text="reference">Chirp di riferimento</figcaption>
+              <figcaption><span class="dot" aria-hidden="true"></span><span data-text="reference">Chirp di riferimento</span></figcaption>
               <canvas aria-label="Spettrogramma del chirp di riferimento"></canvas>
             </figure>
             <figure id="voice" hidden>
-              <figcaption data-text="voice">La tua voce</figcaption>
+              <figcaption><span class="dot" aria-hidden="true"></span><span data-text="voice">La tua voce</span></figcaption>
               <canvas aria-label="Spettrogramma della voce"></canvas>
             </figure>
           </div>
@@ -74,21 +103,24 @@
               <label for="level" data-text="mic">Livello microfono</label>
               <meter id="level" min="0" max="1" value="0"></meter>
             </div>
-            <button id="mic-check" type="button" class="quiet" data-text="checkMic">Prova microfono</button>
-            <div id="score" class="score" hidden aria-live="polite"></div>
+            <button id="mic-check" type="button" class="btn btn-ghost"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span>Prova microfono</span></button>
+            <div id="score" class="score" hidden aria-live="polite"><strong></strong><span data-text="similarity">somiglianza</span></div>
           </div>
           <p id="status" role="status"></p>
-          <button id="next" type="button" data-text="next" hidden>Prossimo giocatore</button>
+          <button id="next" type="button" class="btn btn-primary" hidden><span data-text="next">Prossimo giocatore</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         </div>
         <aside class="board" aria-labelledby="board-title">
           <h2 id="board-title" data-text="board">Classifica</h2>
           <p id="empty-board" class="muted" data-text="empty">I punteggi compaiono qui dopo ogni prova.</p>
           <ol id="standings"></ol>
-          <details id="later" hidden>
-            <summary data-text="later">Secondo tentativo</summary>
-            <label class="sr" for="retry-select" data-text="name">Nome</label>
-            <select id="retry-select"></select>
-            <button type="button" id="retry-later" data-text="selectRetry">Scegli</button>
+          <p id="recordings-note" class="note" data-text="recordingsNote" hidden></p>
+          <details id="later" class="panel-details" hidden>
+            <summary><span data-text="later">Secondo tentativo</span><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+            <div class="later-row">
+              <label class="sr" for="retry-select" data-text="name">Nome</label>
+              <select id="retry-select"></select>
+              <button type="button" id="retry-later" class="btn" data-text="selectRetry">Scegli</button>
+            </div>
           </details>
         </aside>
       </div>

@@ -13,6 +13,12 @@ ASSETS = (
     "capture.mjs",
     "plot.mjs",
     "i18n.mjs",
+    "voices.mjs",
+    "icon.svg",
+    "fonts/audiowide-latin.woff2",
+    "fonts/jetbrains-mono-latin.woff2",
+    "fonts/OFL-Audiowide.txt",
+    "fonts/OFL-JetBrainsMono.txt",
 )
 
 
@@ -23,6 +29,7 @@ def build():
         contents = (ROOT / name).read_bytes()
         digest.update(name.encode())
         digest.update(contents)
+        (DIST / name).parent.mkdir(parents=True, exist_ok=True)
         (DIST / name).write_bytes(contents)
     worker = (ROOT / "sw.js").read_text(encoding="utf-8")
     digest.update(worker.encode())
