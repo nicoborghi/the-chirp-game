@@ -7,7 +7,6 @@ export const BAND_HZ = Float32Array.from({ length: BANDS }, (_, index) =>
 
 const SOLAR_SECONDS = 4.92549095e-6;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const interpolate = (a, b, weight) => a + (b - a) * weight;
 
 export function sliderMass(value) {
   return Math.round(100 ** (Number(value) / 100) * 10) / 10;
@@ -18,69 +17,101 @@ export function pairKind([a, b]) {
   return ['neutrons', 'mixed', 'blackHoles'][blackHoles];
 }
 
-// Remnant spin and the l=m=2 fundamental ringdown frequency of a non-spinning merger,
-// from standard numerical-relativity fits. Accurate to a few percent, enough for a game.
-function ringdownHz(total, eta) {
+// Remnant of a non-spinning merger, from standard numerical-relativity fits: the l=m=2
+// fundamental ringdown frequency (Hz) and damping time (s). Accurate to a few percent.
+function ringdown(total, eta) {
   const spin = 2 * Math.sqrt(3) * eta - 3.5171 * eta ** 2 + 2.5763 * eta ** 3;
   const finalMass = total * (1 - .0572 * eta - .53 * eta ** 2);
   const omega = 1.5251 - 1.1568 * (1 - spin) ** .1292;
-  return omega / (2 * Math.PI * finalMass * SOLAR_SECONDS);
+  const quality = .7 + 1.4187 * (1 - spin) ** -.499;
+  const frequency = omega / (2 * Math.PI * finalMass * SOLAR_SECONDS);
+  return { frequency, damping: quality / (Math.PI * frequency) };
 }
 
-// Game seconds after the inspiral: the frequency sweep through merger, then the ringdown tail.
-export const MERGER_S = .11;
-const PEAK_S = .06;
-const RINGDOWN_TAU_S = .065;
-const TAIL_S = .27;
-const FADE_S = .02;
+// Frequency and amplitude through inspiral, merger and ringdown. A Newtonian chirp with a
+// smoothed coalescence time, soft-capped at the ringdown frequency; the amplitude grows as a
+// power of frequency and dies with the ringdown. Parameters were fitted to IMRPhenomXAS for
+// mass ratios 1 to 13: frequency within 9% rms, amplitude within 0.08 of the peak.
+const FIT = {
+  coalescence: -14.42, softness: 5.19, blend: .920,
+  growth: .641, decayStart: 14.46, decayWidth: .704,
+};
 
-export function makeChirp([a, b]) {
+function waveform(a, b) {
   const total = a + b;
   const eta = a * b / total ** 2;
+  const unit = total * SOLAR_SECONDS;
   const chirpMass = (a * b) ** (3 / 5) / total ** (1 / 5);
-  const low = 25;
-  // Circular, non-spinning inspiral. The Schwarzschild ISCO gives an approximate cutoff.
-  const high = clamp(1 / (6 ** 1.5 * Math.PI * total * SOLAR_SECONDS), low * 1.4, 600);
-  // Neutron stars touch at about 1.5 kHz, so their ending stays schematic below that.
-  const ring = clamp(ringdownHz(total, eta), high * 1.25, 1500);
   const coefficient = 5 / 256 * (chirpMass * SOLAR_SECONDS) ** (-5 / 3);
-  const timeToCoalescence = frequency => coefficient * (Math.PI * frequency) ** (-8 / 3);
-  const start = timeToCoalescence(low);
-  const end = timeToCoalescence(high);
-  const inspiral = clamp(1.05 + .27 * Math.log10(1 + 10 * (start - end)), 1.05, 2.1);
-  const duration = inspiral + MERGER_S + TAIL_S;
-  const vocal = frequency => 145 * (frequency / low) ** .42;
-  const iscoPitch = vocal(high);
-  const ringPitch = vocal(ring);
-  const logStart = Math.log(start);
-  const logEnd = Math.log(end);
-  const acceleration = 1.10 + .62 * Math.log(high / low) / Math.log(600 / low);
-  // Stretch the final rise for imitation, then compress frequencies to a vocal range.
-  const inspiralPitch = p => {
-    const modelTime = Math.log(interpolate(start, end, p));
-    const stretchedTime = interpolate(logStart, logEnd, p ** acceleration);
-    const gameTime = interpolate(modelTime, stretchedTime, .87);
-    return 145 * Math.exp((logStart - gameTime) * (3 / 8) * .42);
+  const remnant = ringdown(total, eta);
+  const ring = remnant.frequency;
+  const width = FIT.softness * unit;
+  const frequency = time => {
+    const x = (FIT.coalescence * unit - time) / width;
+    const remaining = width * (Math.max(x, 0) + Math.log1p(Math.exp(-Math.abs(x))));
+    const newtonian = (remaining / coefficient) ** (-3 / 8) / Math.PI;
+    return ring * (1 + (newtonian / ring) ** -FIT.blend) ** (-1 / FIT.blend);
   };
-  const pitchAt = progress => {
-    const time = clamp(progress, 0, 1) * duration;
-    if (time <= inspiral) return inspiralPitch(time / inspiral);
-    // The frequency keeps rising through merger and settles on the ringdown tone.
-    const sweep = Math.min(1, (time - inspiral) / MERGER_S);
-    return iscoPitch * (ringPitch / iscoPitch) ** (1 - (1 - sweep) ** 2);
+  const amplitude = time => (frequency(time) / ring) ** FIT.growth /
+    (1 + Math.exp((time - FIT.decayStart * unit) / (FIT.decayWidth * remnant.damping)));
+  return { unit, ring, frequency, amplitude };
+}
+
+// Game seconds given to the last 30 M before the peak, and the ringdown shown after it.
+const MERGER_S = .22;
+const LATE_M = 30;
+const TAIL_M = 40;
+const CORE_M = 10;
+const WARP = .35;
+const LOW_HZ = 25;
+
+export function makeChirp([a, b]) {
+  const wave = waveform(a, b);
+  const { unit, ring } = wave;
+  // The time origin is the amplitude peak.
+  let peak = 0;
+  let loudest = 0;
+  for (let index = 0; index <= 600; index += 1) {
+    const time = (-150 + 200 * index / 600) * unit;
+    const value = wave.amplitude(time);
+    if (value > loudest) [peak, loudest] = [time, value];
+  }
+  let early = -1e4;
+  let late = peak;
+  for (let index = 0; index < 80; index += 1) {
+    const middle = (early + late) / 2;
+    if (wave.frequency(middle) < LOW_HZ) early = middle;
+    else late = middle;
+  }
+  const inBand = peak - early;
+  // Before the peak, game time runs as a power of physical time, linear within CORE_M of the peak.
+  // This keeps the accelerating shape of a real chirp while slowing the merger enough to hear it.
+  // After the peak, time runs linearly at the same rate, so the ringdown keeps its exponential decay.
+  const core = CORE_M * unit;
+  const warp = before => ((1 + before / core) ** WARP - 1) / WARP;
+  const target = clamp(1.05 + .27 * Math.log10(1 + 10 * inBand), 1.05, 2.1);
+  // Light binaries spend far longer in band than any game turn, so only their last part plays.
+  const window = Math.min(inBand, core * ((WARP * warp(LATE_M * unit) * target / MERGER_S + 1) ** (1 / WARP) - 1));
+  // Heavy binaries enter the band only shortly before merger, so their chirp is short.
+  const inspiral = Math.min(target, MERGER_S * warp(window) / warp(LATE_M * unit));
+  const scale = inspiral / warp(window);
+  const duration = inspiral + scale * TAIL_M / CORE_M;
+  const physicalTime = game => {
+    const x = (game - inspiral) / scale;
+    return peak + core * (x >= 0 ? x : 1 - (1 - WARP * x) ** (1 / WARP));
   };
-  const ampAt = (progress, pitch = pitchAt(progress)) => {
-    const time = clamp(progress, 0, 1) * duration;
-    const edges = Math.min(1, time / .035, (duration - time) / FADE_S);
-    if (time <= inspiral) {
-      const rise = Math.log(pitch / 145) / Math.log(iscoPitch / 145);
-      return edges * (.42 + .48 * clamp(rise, 0, 1) ** 1.3);
-    }
-    const sincePeak = time - inspiral - PEAK_S;
-    if (sincePeak < 0) return edges * (.95 - .05 * Math.cos(Math.PI * (1 + sincePeak / PEAK_S)));
-    return edges * Math.exp(-sincePeak / RINGDOWN_TAU_S);
+  // Voice pitch rises from 145 Hz to the pair's own ringdown pitch. Neutron stars touch at
+  // about 1.5 kHz, so their top pitch is capped there and their ending stays schematic.
+  const start = wave.frequency(peak - window);
+  const top = 145 * (Math.min(ring, 1500) / LOW_HZ) ** .42;
+  const exponent = Math.log(top / 145) / Math.log(ring / start);
+  const pitchAt = progress => 145 * (wave.frequency(physicalTime(clamp(progress, 0, 1) * duration)) / start) ** exponent;
+  const ampAt = progress => {
+    const game = clamp(progress, 0, 1) * duration;
+    const edges = Math.min(1, game / .035, (duration - game) / .02);
+    return edges * Math.min(1, wave.amplitude(physicalTime(game)) / loudest);
   };
-  return { duration, inspiral, peak: inspiral + PEAK_S, pitchAt, ampAt };
+  return { duration, peak: inspiral, pitchAt, ampAt };
 }
 
 export function makeSamples(chirp, sampleRate) {
@@ -90,7 +121,7 @@ export function makeSamples(chirp, sampleRate) {
     const progress = index / (samples.length - 1);
     const pitch = chirp.pitchAt(progress);
     phase += 2 * Math.PI * pitch / sampleRate;
-    samples[index] = .42 * chirp.ampAt(progress, pitch) * Math.sin(phase);
+    samples[index] = .42 * chirp.ampAt(progress) * Math.sin(phase);
   }
   return samples;
 }
@@ -101,7 +132,7 @@ export function referenceFrames(chirp) {
     const time = chirp.duration * index / (count - 1);
     const progress = time / chirp.duration;
     const pitch = chirp.pitchAt(progress);
-    const amplitude = chirp.ampAt(progress, pitch);
+    const amplitude = chirp.ampAt(progress);
     // The ridge renders the spectrum of the synthesized single tone with finite bandwidth.
     const bandwidth = 8 + pitch * .035;
     const bands = Uint8Array.from(BAND_HZ, frequency =>

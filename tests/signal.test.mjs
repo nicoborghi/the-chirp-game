@@ -18,7 +18,7 @@ test('the full slider range produces a bounded, rising waveform', () => {
   assert.equal(sliderMass(100), 100);
   for (const [a, b] of [[1, 1], [1, 100], [100, 100], ...PRESETS]) {
     const chirp = makeChirp([a, b]);
-    assert.ok(chirp.duration >= 1.4 && chirp.duration <= 2.5);
+    assert.ok(chirp.duration >= .6 && chirp.duration <= 2.6);
     assert.ok(chirp.pitchAt(.99) > chirp.pitchAt(.5));
     const samples = makeSamples(chirp, 44100);
     assert.equal(samples[0], 0);
@@ -28,20 +28,39 @@ test('the full slider range produces a bounded, rising waveform', () => {
   }
 });
 
-test('the chirp continues through merger and an audible ringdown', () => {
-  for (const masses of [[1, 1], [1, 100], [100, 100], ...PRESETS]) {
+test('the chirp accelerates smoothly through merger into a short ringdown', () => {
+  for (const masses of [[1, 1], [1, 100], [100, 100], [10, 10], ...PRESETS]) {
     const chirp = makeChirp(masses);
     const at = time => time / chirp.duration;
-    const isco = chirp.pitchAt(at(chirp.inspiral));
-    const ring = chirp.pitchAt(1);
-    assert.ok(ring > 1.1 * isco && ring < 1500);
-    assert.ok(chirp.pitchAt(at(chirp.peak)) > isco && chirp.pitchAt(at(chirp.peak)) < ring);
-    assert.ok(Math.abs(chirp.ampAt(at(chirp.peak)) - 1) < 1e-9);
-    for (let progress = 0; progress <= 1; progress += .01) assert.ok(chirp.ampAt(progress) <= 1 + 1e-9);
-    // The ringdown keeps ringing for a moment after the peak, then dies away.
-    assert.ok(chirp.ampAt(at(chirp.peak + .1)) > .15);
-    assert.ok(chirp.ampAt(at(chirp.duration - .03)) < .05);
+    const pitch = time => Math.log(chirp.pitchAt(at(time)));
+    // The amplitude peaks at merger and nowhere exceeds it.
+    assert.ok(Math.abs(chirp.ampAt(at(chirp.peak)) - 1) < 1e-3);
+    for (let progress = 0; progress <= 1; progress += .005) assert.ok(chirp.ampAt(progress) <= 1 + 1e-9);
+    // Pitch always rises, and without jumps between neighbouring 10 ms steps.
+    let previous = pitch(0);
+    for (let time = .01; time <= chirp.duration; time += .01) {
+      const current = pitch(time);
+      assert.ok(current >= previous - 1e-12 && current - previous < .04);
+      previous = current;
+    }
+    // The rise is fastest around merger and settles on the ringdown tone afterwards.
+    const slope = time => (pitch(time + .02) - pitch(time - .02)) / .04;
+    if (chirp.peak > .5) assert.ok(slope(chirp.peak - .05) > 2 * slope(chirp.peak * .4));
+    assert.ok(slope(chirp.duration - .03) < .5 * slope(chirp.peak));
+    // The ringdown dies away within a fraction of a second. Mass ratio 100 lies outside the
+    // fitted range (up to 13) and fades a little more slowly.
+    assert.ok(chirp.duration - chirp.peak < .6);
+    assert.ok(chirp.ampAt(at(chirp.duration - .03)) < .2);
   }
+});
+
+test('ringdown pitch follows the remnant fits and orders the presets', () => {
+  // 36 + 29 M☉ rings at about 275 Hz; the game maps 25 Hz to 145 Hz with exponent 0.42.
+  const heavy = makeChirp([36, 29]);
+  const ring = 25 * (heavy.pitchAt(1) / 145) ** (1 / .42);
+  assert.ok(Math.abs(ring - 275) / 275 < .05);
+  const [light, mixed] = PRESETS.map(makeChirp);
+  assert.ok(light.pitchAt(1) > mixed.pitchAt(1) && mixed.pitchAt(1) > heavy.pitchAt(1));
 });
 
 test('pitch detection works across voice registers, with harmonics and silence', () => {
