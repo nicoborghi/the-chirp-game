@@ -124,7 +124,7 @@ export function makePlot(canvas) {
       context.fillStyle = '#7d89aa';
       context.fillText('Hz', left - 8, top + 7);
       context.textBaseline = 'bottom';
-      const step = duration > 4 ? 1 : .5;
+      const step = duration > 4 || w < 320 ? 1 : .5;
       context.setLineDash([2, 4]);
       for (let second = 0; second <= duration + 1e-9; second += step) {
         const x = Math.round(xAt(second)) + .5;
