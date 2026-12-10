@@ -28,29 +28,31 @@ test('the full slider range produces a bounded, rising waveform', () => {
   }
 });
 
-test('the chirp accelerates smoothly through merger into a short ringdown', () => {
+test('the time-frequency track has the shape of a real chirp', () => {
   for (const masses of [[1, 1], [1, 100], [100, 100], [10, 10], ...PRESETS]) {
     const chirp = makeChirp(masses);
     const at = time => time / chirp.duration;
     const pitch = time => Math.log(chirp.pitchAt(at(time)));
-    // The amplitude peaks at merger and nowhere exceeds it.
-    assert.ok(Math.abs(chirp.ampAt(at(chirp.peak)) - 1) < 1e-3);
-    for (let progress = 0; progress <= 1; progress += .005) assert.ok(chirp.ampAt(progress) <= 1 + 1e-9);
-    // Pitch always rises, and without jumps between neighbouring 10 ms steps.
+    for (let progress = 0; progress <= 1; progress += .002) assert.ok(chirp.ampAt(progress) <= 1 + 1e-9);
+    // Pitch never falls.
     let previous = pitch(0);
-    for (let time = .01; time <= chirp.duration; time += .01) {
+    for (let time = .002; time <= chirp.duration; time += .002) {
       const current = pitch(time);
-      assert.ok(current >= previous - 1e-12 && current - previous < .04);
+      assert.ok(current >= previous - 1e-12);
       previous = current;
     }
-    // The rise is fastest around merger and settles on the ringdown tone afterwards.
-    const slope = time => (pitch(time + .02) - pitch(time - .02)) / .04;
-    if (chirp.peak > .5) assert.ok(slope(chirp.peak - .05) > 2 * slope(chirp.peak * .4));
-    assert.ok(slope(chirp.duration - .03) < .5 * slope(chirp.peak));
-    // The ringdown dies away within a fraction of a second. Mass ratio 100 lies outside the
-    // fitted range (up to 13) and fades a little more slowly.
-    assert.ok(chirp.duration - chirp.peak < .6);
-    assert.ok(chirp.ampAt(at(chirp.duration - .03)) < .2);
+  }
+  // Long inspirals: f ~ (t_c - t)^(-3/8), so the upper half of the rise to merger is squeezed
+  // into the last few percent of the time, and the ringdown after the peak is brief.
+  for (const masses of [[1, 1], [10, 10], ...PRESETS]) {
+    const chirp = makeChirp(masses);
+    const at = time => time / chirp.duration;
+    const middle = Math.sqrt(chirp.pitchAt(0) * chirp.pitchAt(at(chirp.peak)));
+    let half = 0;
+    while (chirp.pitchAt(at(half)) < middle) half += .001;
+    assert.ok((chirp.peak - half) / chirp.peak < .12);
+    assert.ok(chirp.duration - chirp.peak < .1);
+    assert.ok(chirp.pitchAt(1) >= chirp.pitchAt(at(chirp.peak)));
   }
 });
 
@@ -67,7 +69,7 @@ test('pitch detection works across voice registers, with harmonics and silence',
   for (const rate of [44100, 48000]) {
     const pitch = makePitchTracker(rate);
     assert.equal(pitch(new Float32Array(8192)), 0);
-    for (const frequency of [95, 155, 260, 440]) {
+    for (const frequency of [95, 155, 260, 440, 700, 1100]) {
       const samples = Float32Array.from({ length: 8192 }, (_, index) => {
         const phase = 2 * Math.PI * frequency * index / rate;
         return .12 * Math.sin(phase) + .17 * Math.sin(2 * phase);

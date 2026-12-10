@@ -4,8 +4,10 @@ const FFT_SIZE = 8192;
 const FRAME_MS = 42;
 const WARMUP_MS = 235;
 const WAIT_MS = 5200;
-const SILENCE_MS = 920;
-const MAX_VOICE_MS = 6200;
+// Auto-stop: after SILENCE_MS without sound, never within MIN_VOICE_MS of the first note.
+const SILENCE_MS = 1100;
+const MIN_VOICE_MS = 1200;
+const MAX_VOICE_MS = 6500;
 
 export function stopStream(stream) {
   stream?.getTracks().forEach(track => track.stop());
@@ -176,6 +178,9 @@ export function startCapture(context, stream, handlers, record = false) {
   // The same moments on the audio clock, in seconds, for cutting the recording.
   let firstClock = 0;
   let lastClock = 0;
+  // Any clear sound, pitched or not (breath, a squeal above the tracker), keeps recording.
+  let lastSound = 0;
+  let lastSoundClock = 0;
 
   function stop(report = true) {
     if (stopped) return;
@@ -185,7 +190,7 @@ export function startCapture(context, stream, handlers, record = false) {
     input.disconnect();
     if (!report) return;
     const clip = recorded && last !== null ?
-      recorded.then(chunks => makeClip(chunks, context.sampleRate, firstClock, lastClock)).catch(() => null) :
+      recorded.then(chunks => makeClip(chunks, context.sampleRate, firstClock, Math.max(lastClock, lastSoundClock))).catch(() => null) :
       Promise.resolve(null);
     handlers.finish(last === null ? [] : frames.filter(frame => frame.time <= (last - first) / 1000), clip);
   }
@@ -218,6 +223,8 @@ export function startCapture(context, stream, handlers, record = false) {
       if (pitch && pending) {
         first = pending.time;
         firstClock = pending.clock;
+        lastSound = first;
+        lastSoundClock = firstClock;
         frames.push({ time: 0, pitch: pending.pitch, bands: pending.bands });
       } else {
         pending = pitch ? { time: now, clock: context.currentTime, pitch, bands: bands() } : null;
@@ -233,8 +240,13 @@ export function startCapture(context, stream, handlers, record = false) {
       last = now;
       lastClock = context.currentTime;
     }
+    // Well above the room noise, so a noisy class still stops.
+    if (pitch || rms > Math.min(.09, Math.max(.008, floor * 2))) {
+      lastSound = now;
+      lastSoundClock = context.currentTime;
+    }
     handlers.frame(frames);
-    if (now - last > SILENCE_MS || now - first > MAX_VOICE_MS) stop();
+    if (now - Math.max(lastSound, first + MIN_VOICE_MS) > SILENCE_MS || now - first > MAX_VOICE_MS) stop();
   }
 
   interval = window.setInterval(tick, FRAME_MS);
