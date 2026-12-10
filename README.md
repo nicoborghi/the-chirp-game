@@ -1,4 +1,4 @@
-# Chirp Lab
+# The Chirp Game
 
 Gioco bilingue sulle onde gravitazionali per una classe di scuola primaria. Scegli una coppia di oggetti, ascolta il suo chirp e prova a rifarlo con la voce. Lo spettrogramma della voce appare in diretta. Al termine, il riferimento e la voce sono affiancati e il gioco mostra una percentuale di somiglianza.
 
@@ -9,11 +9,11 @@ Dalla cartella del progetto, esegui questi comandi.
     python3 build.py
     python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
-Apri [Chirp Lab sul portatile](http://127.0.0.1:8000/) e autorizza il microfono quando premi REC. Usa lo stesso indirizzo per ritrovare la partita. Anche su GitHub Pages, dopo una prima visita connessa e il caricamento della cache del browser, l’app può riaprirsi offline.
+Apri [The Chirp Game sul portatile](http://127.0.0.1:8000/) e autorizza il microfono quando premi REC. Usa lo stesso indirizzo per ritrovare la partita. Anche su GitHub Pages, dopo una prima visita connessa e il caricamento della cache del browser, l’app può riaprirsi offline.
 
 ## Pubblicazione su GitHub Pages
 
-Crea un repository GitHub vuoto e usa la cartella di Chirp Lab come radice del repository. In **Settings → Pages → Build and deployment**, seleziona **GitHub Actions**. Imposta origin sull’URL del repository e fai il push del ramo main.
+Crea un repository GitHub vuoto e usa la cartella di The Chirp Game come radice del repository. In **Settings → Pages → Build and deployment**, seleziona **GitHub Actions**. Imposta origin sull’URL del repository e fai il push del ramo main.
 
     git remote add origin https://github.com/NOME/REPOSITORY.git
     git push -u origin main

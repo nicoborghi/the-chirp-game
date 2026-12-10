@@ -87,6 +87,8 @@ figure canvas { display: block; width: 100%; height: clamp(170px, 26vh, 300px); 
   .game-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 590px) {
+  .top { flex-wrap: wrap; padding-block: .45rem; }
+  .brand { font-size: .99rem; }
   .missions, .sliders { grid-template-columns: 1fr; }
   .mission { grid-template-columns: minmax(0, 1fr) minmax(70px, 32%); }
   .mission canvas { grid-column: 2; grid-row: 1 / span 2; height: 48px; }
