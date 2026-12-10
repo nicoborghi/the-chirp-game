@@ -15,7 +15,7 @@ In **Settings → Pages**, set the source to **GitHub Actions** and push to `mai
 
 ## Model
 
-The chirp follows the inspiral, merger and ringdown of a non-spinning binary. Six parameters were fitted to IMRPhenomXAS for mass ratios 1 to 13. The fit matches frequency within 9 % rms and amplitude within 0.08 of the peak. The remnant's ringdown frequency and damping time come from numerical-relativity fits. The game plays the last ~10³ M before merger, slows the merger so it can be heard, and maps frequency to a voice range. Neutron-star endings are schematic. The score compares the shape and rise of the pitch track and allows for register and tempo. Background: [The basic physics of the binary black hole merger GW150914](https://dcc.ligo.org/public/0126/P1600161/016/BBHBasicsANDPFullAuth.pdf).
+The chirp follows the inspiral, merger and ringdown of a non-spinning binary. Six parameters were fitted to IMRPhenomXAS for mass ratios 1 to 13. The fit matches frequency within 9 % rms and amplitude within 0.08 of the peak. The remnant's ringdown frequency and damping time come from numerical-relativity fits. Every pair plays its last 1200 M before merger with one uniform time stretch, so the time–frequency track keeps its real shape. Frequency is mapped to a voice range and loudness is compressed. Neutron-star endings are schematic. The score compares the shape and rise of the pitch track and allows for register and tempo. Background: [The basic physics of the binary black hole merger GW150914](https://dcc.ligo.org/public/0126/P1600161/016/BBHBasicsANDPFullAuth.pdf).
 
 ## Privacy
 

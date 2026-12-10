@@ -57,25 +57,25 @@ function waveform(a, b) {
   return { unit, ring, frequency, amplitude };
 }
 
-// Game seconds given to the last 30 M before the peak, and the ringdown shown after it.
-const MERGER_S = .22;
-const LATE_M = 30;
-const TAIL_M = 40;
-const CORE_M = 10;
-const WARP = .35;
 const LOW_HZ = 25;
+// Every pair plays its last 1200 M before merger, about the whole band for 36 + 29 M☉. The
+// inspiral is self-similar, so the window keeps the real shape and gives merger a fixed share.
+const WINDOW_M = 1200;
+// Loudness only is compressed, so the quiet early inspiral stays audible.
+const LOUDNESS = .4;
 
 export function makeChirp([a, b]) {
   const wave = waveform(a, b);
   const { unit, ring } = wave;
-  // The time origin is the amplitude peak.
   let peak = 0;
   let loudest = 0;
-  for (let index = 0; index <= 600; index += 1) {
-    const time = (-150 + 200 * index / 600) * unit;
+  for (let index = 0; index <= 2000; index += 1) {
+    const time = (-150 + 200 * index / 2000) * unit;
     const value = wave.amplitude(time);
     if (value > loudest) [peak, loudest] = [time, value];
   }
+  // The time spent above 25 Hz sets the game duration. The window ends when the ringdown falls
+  // to 3% of the peak.
   let early = -1e4;
   let late = peak;
   for (let index = 0; index < 80; index += 1) {
@@ -84,34 +84,31 @@ export function makeChirp([a, b]) {
     else late = middle;
   }
   const inBand = peak - early;
-  // Before the peak, game time runs as a power of physical time, linear within CORE_M of the peak.
-  // This keeps the accelerating shape of a real chirp while slowing the merger enough to hear it.
-  // After the peak, time runs linearly at the same rate, so the ringdown keeps its exponential decay.
-  const core = CORE_M * unit;
-  const warp = before => ((1 + before / core) ** WARP - 1) / WARP;
-  const target = clamp(1.05 + .27 * Math.log10(1 + 10 * inBand), 1.05, 2.1);
-  // Light binaries spend far longer in band than any game turn, so only their last part plays.
-  const window = Math.min(inBand, core * ((WARP * warp(LATE_M * unit) * target / MERGER_S + 1) ** (1 / WARP) - 1));
-  // Heavy binaries enter the band only shortly before merger, so their chirp is short.
-  const inspiral = Math.min(target, MERGER_S * warp(window) / warp(LATE_M * unit));
-  const scale = inspiral / warp(window);
-  const duration = inspiral + scale * TAIL_M / CORE_M;
-  const physicalTime = game => {
-    const x = (game - inspiral) / scale;
-    return peak + core * (x >= 0 ? x : 1 - (1 - WARP * x) ** (1 / WARP));
-  };
-  // Voice pitch rises from 145 Hz to the pair's own ringdown pitch. Neutron stars touch at
-  // about 1.5 kHz, so their top pitch is capped there and their ending stays schematic.
-  const start = wave.frequency(peak - window);
+  early = peak - WINDOW_M * unit;
+  const start = wave.frequency(early);
+  let quiet = peak;
+  let gone = peak + 400 * unit;
+  for (let index = 0; index < 60; index += 1) {
+    const middle = (quiet + gone) / 2;
+    if (wave.amplitude(middle) > .03 * loudest) quiet = middle;
+    else gone = middle;
+  }
+  // One uniform time stretch, so the time-frequency track keeps the real shape.
+  const duration = clamp(1.05 + .27 * Math.log10(1 + 10 * inBand), 1.05, 2.1);
+  const rate = (gone - early) / duration;
+  const physicalTime = game => early + clamp(game, 0, duration) * rate;
+  // Voice pitch is a power of frequency, from 145 Hz at the start of the window to the pair's
+  // ringdown pitch. Neutron stars touch at about 1.5 kHz, so their top pitch is capped there.
   const top = 145 * (Math.min(ring, 1500) / LOW_HZ) ** .42;
   const exponent = Math.log(top / 145) / Math.log(ring / start);
-  const pitchAt = progress => 145 * (wave.frequency(physicalTime(clamp(progress, 0, 1) * duration)) / start) ** exponent;
+  const pitchAt = progress => 145 * (wave.frequency(physicalTime(progress * duration)) / start) ** exponent;
   const ampAt = progress => {
     const game = clamp(progress, 0, 1) * duration;
-    const edges = Math.min(1, game / .035, (duration - game) / .02);
-    return edges * Math.min(1, wave.amplitude(physicalTime(game)) / loudest);
+    // The ringdown already fades by itself; the last 4 ms only avoid a click.
+    const edges = Math.min(1, game / .035, (duration - game) / .004);
+    return edges * Math.min(1, wave.amplitude(physicalTime(game)) / loudest) ** LOUDNESS;
   };
-  return { duration, peak: inspiral, pitchAt, ampAt };
+  return { duration, peak: (peak - early) / rate, pitchAt, ampAt };
 }
 
 export function makeSamples(chirp, sampleRate) {
@@ -127,9 +124,16 @@ export function makeSamples(chirp, sampleRate) {
 }
 
 export function referenceFrames(chirp) {
-  const count = Math.ceil(chirp.duration * 96);
-  return Array.from({ length: count }, (_, index) => {
-    const time = chirp.duration * index / (count - 1);
+  // Steps of at most 2.5 ms, shorter where the pitch moves fast, so the final sweep is drawn whole.
+  const times = [0];
+  while (times.at(-1) < chirp.duration) {
+    const time = times.at(-1);
+    let step = .0025;
+    const here = chirp.pitchAt(time / chirp.duration);
+    while (step > 1e-5 && Math.abs(Math.log(chirp.pitchAt((time + step) / chirp.duration) / here)) > .01) step /= 2;
+    times.push(Math.min(chirp.duration, time + step));
+  }
+  return times.map(time => {
     const progress = time / chirp.duration;
     const pitch = chirp.pitchAt(progress);
     const amplitude = chirp.ampAt(progress);
@@ -144,7 +148,7 @@ export function referenceFrames(chirp) {
 export function makePitchTracker(sampleRate) {
   const stride = Math.max(1, Math.floor(sampleRate / 8000));
   const rate = sampleRate / stride;
-  const minLag = Math.max(2, Math.floor(rate / 1000));
+  const minLag = Math.max(2, Math.floor(rate / 1200));
   const maxLag = Math.ceil(rate / 75);
   const windowSize = Math.round(rate * .022);
   const data = new Float32Array(windowSize + maxLag + 1);

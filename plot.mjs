@@ -46,13 +46,25 @@ export function makePlot(canvas) {
     for (let x = 0; x < WIDTH; x += 1) {
       const time = (x + .5) / WIDTH * duration;
       column.fill(0);
-      if (frames.length && time >= frames[0].time && time <= lastTime) {
+      // Several frames inside one column: keep the strongest value of each band.
+      const from = x / WIDTH * duration;
+      const to = (x + 1) / WIDTH * duration;
+      let inside = 0;
+      while (index < frames.length && frames[index].time < from) index += 1;
+      for (let probe = index; probe < frames.length && frames[probe].time < to; probe += 1) {
+        const bands = frames[probe].bands;
+        for (let band = 0; band < BANDS; band += 1) column[band] = Math.max(column[band], bands[band]);
+        inside += 1;
+      }
+      index = Math.max(0, index - 1);
+      if (inside < 2 && frames.length && time >= frames[0].time && time <= lastTime) {
         while (index < frames.length - 1 && frames[index + 1].time <= time) index += 1;
         const current = frames[index].bands;
         const next = frames[index + 1];
         const weight = next ? (time - frames[index].time) / (next.time - frames[index].time) : 0;
         for (let band = 0; band < BANDS; band += 1) {
-          column[band] = next ? current[band] + (next.bands[band] - current[band]) * weight : current[band];
+          column[band] = Math.max(column[band],
+            next ? current[band] + (next.bands[band] - current[band]) * weight : current[band]);
         }
       }
       for (let band = 0; band < BANDS; band += 1) {
