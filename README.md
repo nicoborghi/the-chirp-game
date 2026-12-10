@@ -22,9 +22,11 @@ Il workflow esegue i controlli, prepara dist e pubblica su Pages. Al termine, il
 
 ## Modello e dati
 
-Il generatore usa l’evoluzione di frequenza dell’inspiral al primo ordine e un cutoff approssimato per masse senza spin. Il browser comprime durata e frequenze per la voce. La soglia di 2,5 M☉ è una convenzione del gioco. Il punteggio valuta l’ascesa e la forma della traccia vocale con tolleranza per registro e velocità. Il grafico dal vivo usa una FFT con asse di frequenza logaritmico. [Modello di riferimento LIGO e Virgo](https://dcc.ligo.org/public/0126/P1600161/016/BBHBasicsANDPFullAuth.pdf#page=4).
+Il generatore usa l’evoluzione di frequenza dell’inspiral al primo ordine fino all’ISCO di Schwarzschild. Segue una salita di frequenza fino al modo fondamentale di ringdown, con spin e massa finali da fit approssimati della relatività numerica. L’ampiezza raggiunge il massimo alla fusione e poi decade in modo esponenziale. Per le stelle di neutroni il finale è schematico e la frequenza resta sotto 1,5 kHz. Il browser comprime durata e frequenze per la voce. La soglia di 2,5 M☉ è una convenzione del gioco. Il punteggio valuta l’ascesa e la forma della traccia vocale con tolleranza per registro e velocità. Lo spettrogramma usa una FFT con asse di frequenza logaritmico e la scala di colori magma. [Modello di riferimento LIGO e Virgo](https://dcc.ligo.org/public/0126/P1600161/016/BBHBasicsANDPFullAuth.pdf#page=4).
 
-Il browser salva evento, nomi brevi, punteggi e lingua in locale. «Nuova sessione» azzera evento e classifica. L’audio viene elaborato in memoria sul dispositivo.
+Il browser salva evento, nomi brevi, punteggi e lingua in locale. Ogni tentativo resta registrato in IndexedDB sul dispositivo, così il giocatore può riascoltarsi e la classifica può riprodurre ogni prova. «Nuova sessione» cancella evento, classifica e registrazioni. Nessun audio lascia il dispositivo.
+
+I font Audiowide e JetBrains Mono sono inclusi nella cartella fonts con licenza SIL Open Font License.
 
 Per verificare il codice, usa Node.js.
 

@@ -43,6 +43,33 @@ function makeInput(context, stream, fftSize) {
   };
 }
 
+// Keeps the raw attempt so players can hear themselves. Returns null where unsupported.
+function startRecorder(stream) {
+  if (typeof MediaRecorder === 'undefined') return null;
+  try {
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    const done = new Promise(resolve => {
+      recorder.addEventListener('dataavailable', event => {
+        if (event.data.size) chunks.push(event.data);
+      });
+      recorder.addEventListener('stop', () => resolve(chunks.length ?
+        new Blob(chunks, { type: recorder.mimeType || chunks[0].type }) : null), { once: true });
+      recorder.addEventListener('error', () => resolve(null), { once: true });
+    });
+    recorder.start();
+    return {
+      began: performance.now(),
+      done,
+      stop() {
+        if (recorder.state !== 'inactive') recorder.stop();
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function startLevelCheck(context, stream, onLevel, onEnd) {
   const input = makeInput(context, stream, 2048);
   const interval = window.setInterval(() => onLevel(Math.min(1, input.rms() * 10)), FRAME_MS);
@@ -67,6 +94,7 @@ export function startCapture(context, stream, handlers) {
   const bins = Array.from(BAND_HZ, value => Math.round(value * FFT_SIZE / context.sampleRate));
   const trackPitch = makePitchTracker(context.sampleRate);
   const frames = [];
+  const recorder = startRecorder(stream);
   const started = performance.now();
   let interval;
   let stopped = false;
@@ -80,8 +108,17 @@ export function startCapture(context, stream, handlers) {
     if (stopped) return;
     stopped = true;
     window.clearInterval(interval);
+    recorder?.stop();
     input.disconnect();
-    if (report) handlers.finish(last === null ? [] : frames.filter(frame => frame.time <= (last - first) / 1000));
+    if (!report) return;
+    // Offsets in the recording, in seconds: a little lead-in, the voice, and a short tail.
+    const clip = recorder && last !== null ? recorder.done.then(blob => blob && {
+      blob,
+      zero: (first - recorder.began) / 1000,
+      start: Math.max(0, (first - recorder.began) / 1000 - .15),
+      end: (last - recorder.began) / 1000 + .35,
+    }).catch(() => null) : Promise.resolve(null);
+    handlers.finish(last === null ? [] : frames.filter(frame => frame.time <= (last - first) / 1000), clip);
   }
 
   function bands() {
