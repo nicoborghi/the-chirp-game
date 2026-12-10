@@ -1,6 +1,6 @@
 import { PRESETS, makeChirp, makeSamples, matchScore, pairKind, referenceFrames, sliderMass } from './signal.mjs';
 import { makePlot } from './plot.mjs';
-import { startCapture, startLevelCheck, stopStream } from './capture.mjs';
+import { prepareTape, startCapture, startLevelCheck, stopStream } from './capture.mjs';
 import { clearClips, loadClips, saveClip } from './voices.mjs';
 import { strings } from './i18n.mjs';
 
@@ -51,7 +51,8 @@ function restore() {
   }
 }
 
-let language = stored(LANGUAGE) === 'en' ? 'en' : 'it';
+const pickLanguage = value => Object.hasOwn(strings, value) ? value : 'it';
+let language = pickLanguage(stored(LANGUAGE));
 let session = restore();
 let storageFailed = false;
 let chirp;
@@ -366,7 +367,7 @@ async function getAudioContext() {
 function requestMicrophone() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone unavailable');
   return navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+    audio: { channelCount: { ideal: 1 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     video: false,
   });
 }
@@ -482,16 +483,17 @@ function playClip(key) {
   if (!clip) return;
   // The voice panel follows along when it shows the attempt being played.
   const follow = phase === 'result' && result?.key === key;
-  play(key, async context => {
+  play(key, context => {
     let buffer = decoded.get(key);
     if (!buffer) {
-      buffer = await context.decodeAudioData(await clip.blob.arrayBuffer());
+      buffer = context.createBuffer(1, clip.samples.length, clip.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let index = 0; index < data.length; index += 1) data[index] = clip.samples[index] / 32768;
       decoded.set(key, buffer);
     }
-    const offset = Math.min(clip.start, buffer.duration);
-    return { buffer, offset, length: Math.max(.05, Math.min(clip.end, buffer.duration) - offset) };
+    return { buffer };
   }, follow ? elapsed => {
-    voiceCursor = clip.start + elapsed - clip.zero;
+    voiceCursor = elapsed - clip.zero;
     voicePlot(voiceFrames, graphScale(), language, voiceOptions());
   } : undefined);
 }
@@ -532,6 +534,7 @@ async function attempt() {
   let stream;
   try {
     const context = await getAudioContext();
+    const record = await prepareTape(context);
     if (token !== requestToken) return;
     stream = await requestMicrophone();
     if (token !== requestToken) {
@@ -549,7 +552,7 @@ async function attempt() {
         drawGraphs();
       },
       finish: (frames, clip) => finish(frames, name, clip),
-    });
+    }, record);
   } catch {
     stopStream(stream);
     if (token === requestToken) setPhase('micError');
@@ -591,7 +594,7 @@ function finish(frames, name, clipReady) {
 }
 
 $('language').addEventListener('change', event => {
-  language = event.currentTarget.value === 'en' ? 'en' : 'it';
+  language = pickLanguage(event.currentTarget.value);
   try {
     localStorage.setItem(LANGUAGE, language);
   } catch {
@@ -658,7 +661,7 @@ const loadingSession = session;
 loadClips().then(saved => {
   if (session !== loadingSession) return;
   for (const [key, clip] of saved) {
-    if (String(key).startsWith(session.stamp + ':') && clip?.blob instanceof Blob) clips.set(key, clip);
+    if (String(key).startsWith(session.stamp + ':') && clip?.samples instanceof Int16Array && clip.sampleRate > 0) clips.set(key, clip);
   }
   renderControls();
 }).catch(() => {

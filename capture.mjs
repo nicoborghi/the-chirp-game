@@ -24,6 +24,7 @@ function makeInput(context, stream, fftSize) {
   const samples = new Float32Array(fftSize);
   const count = Math.min(samples.length, Math.round(context.sampleRate * .025));
   return {
+    filter,
     analyser,
     samples,
     rms() {
@@ -43,31 +44,100 @@ function makeInput(context, stream, fftSize) {
   };
 }
 
-// Keeps the raw attempt so players can hear themselves. Returns null where unsupported.
-function startRecorder(stream) {
-  if (typeof MediaRecorder === 'undefined') return null;
+// Raw samples from the same graph the pitch tracker reads, stamped with the context's own
+// sample clock, so the saved clip lines up exactly with the detected voice.
+const TAPE = `registerProcessor('chirp-tape', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buffer = new Float32Array(8192);
+    this.fill = 0;
+    this.start = 0;
+    this.port.onmessage = () => {
+      this.flush();
+      this.port.postMessage({ done: true });
+    };
+  }
+  flush() {
+    if (!this.fill) return;
+    const samples = this.buffer.slice(0, this.fill);
+    this.port.postMessage({ start: this.start, samples }, [samples.buffer]);
+    this.fill = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0][0];
+    if (!channel) return true;
+    if (this.fill + channel.length > this.buffer.length) this.flush();
+    if (!this.fill) this.start = currentFrame;
+    this.buffer.set(channel, this.fill);
+    this.fill += channel.length;
+    return true;
+  }
+});`;
+const tapeModules = new WeakMap();
+const LEAD_S = .3;
+const TAIL_S = .55;
+
+// Resolves to true once the recorder can run in this context.
+export function prepareTape(context) {
+  if (!tapeModules.has(context)) {
+    const url = URL.createObjectURL(new Blob([TAPE], { type: 'text/javascript' }));
+    tapeModules.set(context, (context.audioWorklet?.addModule(url) ?? Promise.reject())
+      .then(() => true, () => false)
+      .finally(() => URL.revokeObjectURL(url)));
+  }
+  return tapeModules.get(context);
+}
+
+function startTape(context, node) {
   try {
-    const recorder = new MediaRecorder(stream);
+    const tape = new AudioWorkletNode(context, 'chirp-tape', { numberOfOutputs: 1, outputChannelCount: [1] });
     const chunks = [];
-    const done = new Promise(resolve => {
-      recorder.addEventListener('dataavailable', event => {
-        if (event.data.size) chunks.push(event.data);
-      });
-      recorder.addEventListener('stop', () => resolve(chunks.length ?
-        new Blob(chunks, { type: recorder.mimeType || chunks[0].type }) : null), { once: true });
-      recorder.addEventListener('error', () => resolve(null), { once: true });
-    });
-    recorder.start();
+    let resolveDone;
+    const done = new Promise(resolve => { resolveDone = resolve; });
+    tape.port.onmessage = event => {
+      if (event.data.done) resolveDone(chunks);
+      else chunks.push(event.data);
+    };
+    node.connect(tape);
+    // The tape writes silence; the connection keeps it running in every browser.
+    tape.connect(context.destination);
     return {
-      began: performance.now(),
-      done,
       stop() {
-        if (recorder.state !== 'inactive') recorder.stop();
+        tape.port.postMessage('flush');
+        return Promise.race([done, new Promise(resolve => setTimeout(() => resolve(chunks), 500))])
+          .finally(() => tape.disconnect());
       },
     };
   } catch {
     return null;
   }
+}
+
+// Cuts the voice with a lead-in and tail, normalises the level and fades the edges.
+function makeClip(chunks, sampleRate, first, last) {
+  if (!chunks.length) return null;
+  const origin = chunks[0].start;
+  const total = chunks.at(-1).start + chunks.at(-1).samples.length - origin;
+  const from = Math.max(0, Math.round((first - LEAD_S) * sampleRate) - origin);
+  const to = Math.min(total, Math.round((last + TAIL_S) * sampleRate) - origin);
+  if (to - from < sampleRate * .1) return null;
+  const audio = new Float32Array(to - from);
+  for (const chunk of chunks) {
+    const offset = chunk.start - origin - from;
+    const begin = Math.max(0, -offset);
+    const end = Math.min(chunk.samples.length, audio.length - offset);
+    if (end > begin) audio.set(chunk.samples.subarray(begin, end), offset + begin);
+  }
+  let peak = 0;
+  for (const value of audio) peak = Math.max(peak, Math.abs(value));
+  const gain = peak > 0 ? Math.min(12, .89 / peak) : 1;
+  const fade = Math.round(sampleRate * .012);
+  const samples = new Int16Array(audio.length);
+  for (let index = 0; index < audio.length; index += 1) {
+    const edge = Math.min(1, index / fade, (audio.length - 1 - index) / fade);
+    samples[index] = Math.round(32767 * Math.max(-1, Math.min(1, audio[index] * gain * edge)));
+  }
+  return { samples, sampleRate, zero: first - (origin + from) / sampleRate };
 }
 
 export function startLevelCheck(context, stream, onLevel, onEnd) {
@@ -87,14 +157,14 @@ export function startLevelCheck(context, stream, onLevel, onEnd) {
   return stop;
 }
 
-export function startCapture(context, stream, handlers) {
+export function startCapture(context, stream, handlers, record = false) {
   const input = makeInput(context, stream, FFT_SIZE);
   const { analyser, samples } = input;
   const spectrum = new Float32Array(analyser.frequencyBinCount);
   const bins = Array.from(BAND_HZ, value => Math.round(value * FFT_SIZE / context.sampleRate));
   const trackPitch = makePitchTracker(context.sampleRate);
   const frames = [];
-  const recorder = startRecorder(stream);
+  const tape = record ? startTape(context, input.filter) : null;
   const started = performance.now();
   let interval;
   let stopped = false;
@@ -103,21 +173,20 @@ export function startCapture(context, stream, handlers) {
   let first = null;
   let last = null;
   let pending = null;
+  // The same moments on the audio clock, in seconds, for cutting the recording.
+  let firstClock = 0;
+  let lastClock = 0;
 
   function stop(report = true) {
     if (stopped) return;
     stopped = true;
     window.clearInterval(interval);
-    recorder?.stop();
+    const recorded = tape?.stop();
     input.disconnect();
     if (!report) return;
-    // Offsets in the recording, in seconds: a little lead-in, the voice, and a short tail.
-    const clip = recorder && last !== null ? recorder.done.then(blob => blob && {
-      blob,
-      zero: (first - recorder.began) / 1000,
-      start: Math.max(0, (first - recorder.began) / 1000 - .15),
-      end: (last - recorder.began) / 1000 + .35,
-    }).catch(() => null) : Promise.resolve(null);
+    const clip = recorded && last !== null ?
+      recorded.then(chunks => makeClip(chunks, context.sampleRate, firstClock, lastClock)).catch(() => null) :
+      Promise.resolve(null);
     handlers.finish(last === null ? [] : frames.filter(frame => frame.time <= (last - first) / 1000), clip);
   }
 
@@ -148,9 +217,10 @@ export function startCapture(context, stream, handlers) {
     if (first === null) {
       if (pitch && pending) {
         first = pending.time;
-        frames.push({ ...pending, time: 0 });
+        firstClock = pending.clock;
+        frames.push({ time: 0, pitch: pending.pitch, bands: pending.bands });
       } else {
-        pending = pitch ? { time: now, pitch, bands: bands() } : null;
+        pending = pitch ? { time: now, clock: context.currentTime, pitch, bands: bands() } : null;
         if (!pitch) floor = floor * .98 + rms * .02;
         if (now - started > WAIT_MS) stop();
         return;
@@ -159,7 +229,10 @@ export function startCapture(context, stream, handlers) {
 
     const frame = { time: (now - first) / 1000, pitch, bands: bands() };
     frames.push(frame);
-    if (pitch) last = now;
+    if (pitch) {
+      last = now;
+      lastClock = context.currentTime;
+    }
     handlers.frame(frames);
     if (now - last > SILENCE_MS || now - first > MAX_VOICE_MS) stop();
   }

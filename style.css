@@ -112,7 +112,7 @@ select { padding: var(--s2) var(--s3); }
 .tools { display: flex; gap: var(--s2); align-items: center; }
 .select-wrap { position: relative; display: flex; align-items: center; }
 .select-wrap .icon { position: absolute; left: var(--s3); color: var(--muted); pointer-events: none; }
-.select-wrap select { padding-left: 40px; background: var(--surface); }
+.select-wrap select { padding-left: 38px; padding-right: var(--s2); background: var(--surface); font-family: var(--font-mono); font-size: var(--t-sm); font-weight: 600; letter-spacing: .06em; }
 main { padding-block: var(--s6) 64px; }
 
 /* Typography helpers */
@@ -318,7 +318,6 @@ meter::-moz-meter-bar { background: linear-gradient(90deg, var(--voice), var(--s
   .station, .board { padding: var(--s4); }
   .event-title h1 { font-size: var(--t-lg); }
   .score strong { font-size: var(--t-2xl); }
-  .select-wrap select { padding-left: 36px; padding-right: var(--s2); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
