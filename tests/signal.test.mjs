@@ -18,13 +18,29 @@ test('the full slider range produces a bounded, rising waveform', () => {
   assert.equal(sliderMass(100), 100);
   for (const [a, b] of [[1, 1], [1, 100], [100, 100], ...PRESETS]) {
     const chirp = makeChirp([a, b]);
-    assert.ok(chirp.duration >= 1 && chirp.duration <= 2.1);
+    assert.ok(chirp.duration >= 1.4 && chirp.duration <= 2.5);
     assert.ok(chirp.pitchAt(.99) > chirp.pitchAt(.5));
     const samples = makeSamples(chirp, 44100);
     assert.equal(samples[0], 0);
     assert.equal(Math.abs(samples.at(-1)), 0);
     assert.ok(samples.every(value => Number.isFinite(value) && Math.abs(value) <= .42));
     assert.deepEqual(referenceFrames(chirp), referenceFrames(makeChirp([b, a])));
+  }
+});
+
+test('the chirp continues through merger and an audible ringdown', () => {
+  for (const masses of [[1, 1], [1, 100], [100, 100], ...PRESETS]) {
+    const chirp = makeChirp(masses);
+    const at = time => time / chirp.duration;
+    const isco = chirp.pitchAt(at(chirp.inspiral));
+    const ring = chirp.pitchAt(1);
+    assert.ok(ring > 1.1 * isco && ring < 1500);
+    assert.ok(chirp.pitchAt(at(chirp.peak)) > isco && chirp.pitchAt(at(chirp.peak)) < ring);
+    assert.ok(Math.abs(chirp.ampAt(at(chirp.peak)) - 1) < 1e-9);
+    for (let progress = 0; progress <= 1; progress += .01) assert.ok(chirp.ampAt(progress) <= 1 + 1e-9);
+    // The ringdown keeps ringing for a moment after the peak, then dies away.
+    assert.ok(chirp.ampAt(at(chirp.peak + .1)) > .15);
+    assert.ok(chirp.ampAt(at(chirp.duration - .03)) < .05);
   }
 });
 
