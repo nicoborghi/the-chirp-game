@@ -15,24 +15,11 @@ export function makePlot(canvas) {
   const image = heatContext.createImageData(WIDTH, BANDS);
   const energy = new Uint8Array(WIDTH * BANDS);
 
-  return function draw(frames, duration, language, options = {}) {
-    const { width, height } = canvas.getBoundingClientRect();
-    if (!width || !height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pixelWidth = Math.round(width * dpr);
-    const pixelHeight = Math.round(height * dpr);
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const left = options.compact ? 0 : 37;
-    const top = options.compact ? 0 : 8;
-    const w = width - left - (options.compact ? 0 : 12);
-    const h = height - top - (options.compact ? 0 : 24);
-    if (w < 1 || h < 1) return;
-    const xAt = time => left + time / duration * w;
-    const yAt = hz => top + (1 - Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ)) * h;
-    context.fillStyle = '#0c1220';
-    context.fillRect(0, 0, width, height);
+  let lastFrames;
+  let lastCount;
+  let lastDuration;
+
+  function updateHeat(frames, duration) {
     energy.fill(0);
     const defaultStep = frames.length > 1 ? frames[1].time - frames[0].time : .035;
     for (let index = 0; index < frames.length; index += 1) {
@@ -57,6 +44,32 @@ export function makePlot(canvas) {
       image.data[pixel + 3] = 255;
     }
     heatContext.putImageData(image, 0, 0);
+  }
+
+  return function draw(frames, duration, language, options = {}) {
+    const { width, height } = canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelWidth = Math.round(width * dpr);
+    const pixelHeight = Math.round(height * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const left = options.compact ? 0 : 37;
+    const top = options.compact ? 0 : 8;
+    const w = width - left - (options.compact ? 0 : 12);
+    const h = height - top - (options.compact ? 0 : 24);
+    if (w < 1 || h < 1) return;
+    const xAt = time => left + time / duration * w;
+    const yAt = hz => top + (1 - Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ)) * h;
+    context.fillStyle = '#0c1220';
+    context.fillRect(0, 0, width, height);
+    if (frames !== lastFrames || frames.length !== lastCount || duration !== lastDuration) {
+      updateHeat(frames, duration);
+      lastFrames = frames;
+      lastCount = frames.length;
+      lastDuration = duration;
+    }
     context.drawImage(heat, left, top, w, h);
     context.font = '12px system-ui';
     context.fillStyle = '#bec9df';

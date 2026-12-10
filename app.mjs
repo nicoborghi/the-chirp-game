@@ -528,3 +528,63 @@ if ('serviceWorker' in navigator) {
     // A localhost server serves the complete app even with service workers disabled.
   });
 }
+
+// Paint once per layout change. The classroom display stays still during play.
+function paintBinary() {
+  const canvas = $('binary-art');
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const narrow = matchMedia('(max-width: 650px)').matches;
+  const cx = width * (narrow ? .54 : .76);
+  const cy = height * .48;
+  const unit = Math.min(width * (narrow ? .26 : .16), height * .47);
+  for (let i = 1; i <= 105; i++) {
+    const x = ((i * 197 + i * i * 19) % 997) / 997 * width;
+    const y = ((i * 89 + i * i * 7) % 571) / 571 * height;
+    ctx.fillStyle = 'rgba(217,227,255,' + (.13 + (i % 5) * .075) + ')';
+    ctx.fillRect(x, y, i % 4 === 0 ? 2 : 1, 1.5);
+  }
+  ctx.translate(cx, cy);
+  ctx.scale(unit, unit);
+  ctx.rotate(-.27);
+  for (let ring = 1; ring <= 7; ring++) {
+    ctx.strokeStyle = 'rgba(175,168,250,' + (.22 - ring * .022) + ')';
+    ctx.lineWidth = .006;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, .66 + ring * .18, .16 + ring * .11, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  function body(x, y, radius, hue) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(radius, radius);
+    const halo = ctx.createRadialGradient(0, 0, .35, 0, 0, 1.9);
+    halo.addColorStop(0, 'hsl(' + hue + ' 90% 75% / .85)');
+    halo.addColorStop(.5, 'hsl(' + hue + ' 90% 62% / .26)');
+    halo.addColorStop(1, 'transparent');
+    ctx.fillStyle = halo;
+    ctx.fillRect(-2,-2,4,4);
+    ctx.fillStyle = '#090b19';
+    ctx.strokeStyle = 'hsl(' + hue + ' 100% 83%)';
+    ctx.lineWidth = .035;
+    ctx.beginPath();
+    ctx.arc(0, 0, .63, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      ctx.lineWidth = .022 + i * .004;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 1.05 + i * .085, .12 + i * .035, 0, -.30, Math.PI * 1.10);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  body(.65, -.10, .35, 173);
+  body(-.39, .13, .72, 32);
+}
+new ResizeObserver(paintBinary).observe($('binary-art'));
